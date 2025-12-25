@@ -1,0 +1,73 @@
+name: OIDC Token Security Test
+on:
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  test-oidc:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Get OIDC Token and Analyze
+        run: |
+          echo "=== REQUESTING OIDC TOKEN ==="
+
+          # Get token for default audience
+          TOKEN=$(curl -s -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -r .value)
+
+          echo "=== TOKEN CLAIMS ==="
+          echo $TOKEN | cut -d. -f2 | base64 -d 2>/dev/null | jq .
+
+          echo ""
+          echo "=== TESTING TOKEN AGAINST GITHUB API ==="
+
+          # Test 1: Can this token access the API?
+          echo "[Test 1] API access with OIDC token:"
+          curl -s -H "Authorization: Bearer $TOKEN" \
+            https://api.github.com/user | jq '{login, message}'
+
+          # Test 2: Can it read other repos?
+          echo "[Test 2] Access other public repos:"
+          curl -s -H "Authorization: Bearer $TOKEN" \
+            https://api.github.com/repos/github/docs | jq '{full_name, message}'
+
+          # Test 3: Can it access org data?
+          echo "[Test 3] Access org data:"
+          curl -s -H "Authorization: Bearer $TOKEN" \
+            https://api.github.com/orgs/github | jq '{login, message}'
+
+          echo ""
+          echo "=== TESTING DIFFERENT AUDIENCES ==="
+
+          # Test 4: Request token for different audiences
+          for AUD in "api://AzureADTokenExchange" "https://github.com" "sts.amazonaws.com"; do
+            echo "[Audience: $AUD]"
+            CUSTOM_TOKEN=$(curl -s -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+              "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$AUD" | jq -r .value)
+            echo $CUSTOM_TOKEN | cut -d. -f2 | base64 -d 2>/dev/null | jq '{aud, sub, repository}'
+            echo ""
+          done
+
+          echo "=== TESTING SUB CLAIM MANIPULATION ==="
+          echo "Repository: $GITHUB_REPOSITORY"
+          echo "Workflow: $GITHUB_WORKFLOW"
+          echo "Ref: $GITHUB_REF"
+          echo "Actor: $GITHUB_ACTOR"
+
+      - name: Test Token Reuse
+        run: |
+          echo "=== TESTING IF TOKEN WORKS OUTSIDE ACTIONS ==="
+          # Save token for external testing
+          TOKEN=$(curl -s -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -r .value)
+
+          # Check token expiry
+          EXP=$(echo $TOKEN | cut -d. -f2 | base64 -d 2>/dev/null | jq -r .exp)
+          NOW=$(date +%s)
+          echo "Token expires in: $((EXP - NOW)) seconds"
+
+          # Check if token has repo scope
+          echo $TOKEN | cut -d. -f2 | base64 -d 2>/dev/null | jq '{repository, repository_owner, job_workflow_ref}'
