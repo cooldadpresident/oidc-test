@@ -1,0 +1,53 @@
+name: PR Target Security Test
+on:
+  pull_request_target:
+    types: [opened, synchronize]
+
+permissions:
+  id-token: write
+  contents: read
+  pull-requests: read
+
+jobs:
+  # This job runs in the BASE repo context, not the fork
+  test-context:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Show execution context
+        run: |
+          echo "=== EXECUTION CONTEXT ==="
+          echo "GITHUB_REPOSITORY: $GITHUB_REPOSITORY"
+          echo "GITHUB_REF: $GITHUB_REF"
+          echo "GITHUB_SHA: $GITHUB_SHA"
+          echo "GITHUB_HEAD_REF: $GITHUB_HEAD_REF"
+          echo "GITHUB_BASE_REF: $GITHUB_BASE_REF"
+          echo "GITHUB_ACTOR: $GITHUB_ACTOR"
+          echo "GITHUB_EVENT_NAME: $GITHUB_EVENT_NAME"
+
+      - name: Get OIDC Token (runs as BASE repo)
+        run: |
+          echo "=== OIDC TOKEN FROM BASE REPO CONTEXT ==="
+          TOKEN=$(curl -s -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -r .value)
+
+          echo "Token claims:"
+          echo $TOKEN | cut -d. -f2 | base64 -d 2>/dev/null | jq '{sub, repository, actor, ref}'
+
+      # DANGEROUS: Checking out PR code in base repo context
+      - name: Checkout PR HEAD (DANGEROUS)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      - name: Show what code we have
+        run: |
+          echo "=== FILES FROM PR ==="
+          ls -la
+          echo ""
+          echo "=== CHECKING FOR MALICIOUS CODE ==="
+          # In a real attack, malicious PR could include scripts that run here
+          # with base repo's secrets and permissions
+          if [ -f "exploit.sh" ]; then
+            echo "FOUND exploit.sh - this would run in base repo context!"
+            cat exploit.sh
+          fi
